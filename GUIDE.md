@@ -1,0 +1,144 @@
+# Stop data leaks: Windows 11 Pro laptop (Lenovo 83GW)
+
+Goal: user can send files, but gets a warning, must give a reason, and it is logged. No subscription.
+
+**Do the phases in order. Stop at Phase 1 if the test fails.** Run commands in PowerShell **as admin**.
+
+## Before you start
+- [ ] Back up the laptop's important files
+- [ ] Create a restore point
+- [ ] Have 2 accounts: **admin** (you, password secret) and **standard** (the user)
+- [ ] Sign in once as the user, so the account exists fully
+
+## Phase 1: Test the extension
+1. [ ] Copy only the `deploy` folder to the laptop, e.g. `C:\Temp\deploy`. **Never copy `private`**: it holds the signing key.
+2. [ ] Install:
+   ```powershell
+   cd C:\Temp\deploy
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+3. [ ] Close Chrome fully, reopen, wait 1 minute, open `chrome://extensions`
+
+| What you see | Meaning | Do |
+|---|---|---|
+| "Upload Guard", no Remove button | Works, **no Google admin account needed** | Go to step 4 |
+| Nothing | Chrome may have refused it | Open `chrome://policy`, reload, read the error beside `ExtensionInstallForcelist`. See "If Chrome refuses" |
+
+4. [ ] Sign in as the **standard user** and test:
+
+| Test | Expected |
+|---|---|
+| Attach a file in Gmail / Outlook web, press Cancel | File not attached |
+| Same, type a reason, OK | File attached |
+| OK with empty reason | Asks again |
+| Drag a file into the page | Warning |
+| Paste a screenshot (Ctrl+V) | Warning |
+| Try to remove the extension | Not possible |
+| Open `C:\Program Files\UploadGuard\logs` | Access denied |
+| Reboot, attach again | Still warns |
+
+5. [ ] Test every site they really use: Google Drive, WhatsApp Web, WeTransfer...
+6. [ ] As admin, read the log:
+   ```powershell
+   Get-Content 'C:\Program Files\UploadGuard\logs\uploads.jsonl' -Encoding UTF8
+   ```
+
+Undo any time: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` (keeps logs).
+
+### If Chrome refuses
+Pick one:
+- **Chrome Enterprise Core**: create the Google admin account, generate an enrollment token, then:
+  ```powershell
+  New-Item 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force -EA 0 | Out-Null
+  Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' CloudManagementEnrollmentToken 'YOUR-TOKEN'
+  ```
+  Restart Chrome, check `chrome://policy` again.
+- **Chrome Web Store, unlisted**: ~$5 once, no admin account.
+
+## Phase 2: Lock Chrome
+1. [ ] Set the policies:
+   ```powershell
+   $c = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+   if (-not (Test-Path $c)) { New-Item $c -Force | Out-Null }
+   $p = @{
+     IncognitoModeAvailability = 1   # no incognito
+     BrowserGuestModeEnabled   = 0   # no guest mode
+     BrowserAddPersonEnabled   = 0   # no new profiles
+     DeveloperToolsAvailability = 2  # no dev tools
+     RemoteDebuggingAllowed    = 0
+     SyncDisabled              = 1   # no sync to a personal account
+   }
+   $p.GetEnumerator() | % { Set-ItemProperty $c $_.Key $_.Value -Type DWord }
+   # Block all other extensions (force-installed ones still work)
+   New-Item "$c\ExtensionInstallBlocklist" -Force | Out-Null
+   Set-ItemProperty "$c\ExtensionInstallBlocklist" '1' '*'
+   ```
+2. [ ] Restart Chrome, check `chrome://policy`: no errors
+
+## Phase 3: Block other browsers and apps (AppLocker)
+**Careful: wrong rules can lock people out.** Apply every Deny to the **standard user only**, never "Everyone".
+
+1. [ ] Open `secpol.msc` > Application Control Policies > AppLocker
+2. [ ] Executable Rules: right-click > **Create Default Rules**. Same for Windows Installer, Script and Packaged app Rules
+3. [ ] Executable Rules: add **Deny** rules, user = the standard user, type = Path:
+
+| Block | Path |
+|---|---|
+| Edge | `%PROGRAMFILES%\Microsoft\Edge\Application\*` |
+| Firefox (if installed) | `%PROGRAMFILES%\Mozilla Firefox\*` |
+| Outlook classic | `*\OUTLOOK.EXE` |
+| OneDrive | `*\OneDrive.exe` |
+| Command-line transfer | `%SYSTEM32%\curl.exe`, `%SYSTEM32%\ftp.exe`, `%SYSTEM32%\OpenSSH\*`, `%SYSTEM32%\bitsadmin.exe` |
+| PowerShell | `*\powershell.exe`, `*\powershell_ise.exe`, `*\pwsh.exe` |
+| Remote Desktop | `%SYSTEM32%\mstsc.exe` |
+
+   Do **not** block `EdgeWebView`: other apps need it.
+4. [ ] Packaged app Rules: **Deny** for the user: new Outlook, Microsoft Store, Phone Link, WhatsApp, Telegram, Copilot (those installed)
+5. [ ] AppLocker > Properties: tick all 4, set **Audit only**
+6. [ ] Start the service, then reboot:
+   ```powershell
+   sc.exe config appidsvc start= auto
+   sc.exe start appidsvc
+   ```
+7. [ ] Use the laptop as the user for a day. Check Event Viewer > Applications and Services Logs > Microsoft > Windows > AppLocker
+8. [ ] All good? Change to **Enforce rules**. Test the user, **and** that admin still works
+
+The default rules also stop apps run from Downloads, Desktop or a portable folder.
+
+## Phase 4: USB, Bluetooth, sharing
+Disabled drivers are not enough; use policy too.
+
+1. [ ] `gpedit.msc` > Computer Configuration > Administrative Templates > System > Removable Storage Access > **All Removable Storage classes: Deny all access** = Enabled
+2. [ ] Keep Bluetooth disabled in Device Manager. If the BIOS has a Bluetooth switch, turn it off there too
+3. [ ] Block Windows file sharing out:
+   ```powershell
+   New-NetFirewallRule -DisplayName 'Block SMB out' -Direction Outbound -Protocol TCP -RemotePort 445 -Action Block
+   ```
+   Skip this if they use a company file server or shared printer.
+4. [ ] Test: USB key, phone by cable, SD card. None should open
+
+## Phase 5: Protect the laptop itself
+1. [ ] User account is **Standard**: Settings > Accounts > Other users
+2. [ ] BitLocker on for C:. Save the recovery key **off** the laptop, **before** changing the BIOS
+3. [ ] BIOS (F1 at boot, or Fn+F1): set supervisor password, turn off USB boot, keep Secure Boot on. **Losing this password can mean replacing the motherboard**
+4. [ ] Windows Update and Defender on
+
+## Phase 6: People
+1. [ ] Tell the user in writing that uploads are logged, have them sign. Check local privacy law
+2. [ ] Decide who reads the log, and how often (weekly?)
+
+## Limits: tell the boss
+- **It warns, it does not stop.** The user can type any reason and send
+- It does not know if a file is sensitive
+- Not covered: pasted **text**, typed text, phone photos of the screen, printing
+- Some sites may upload in a way the extension misses. Test each one
+- If the local service is down, the warning still shows but **nothing is logged**
+- Want real blocking? Allow uploads only on approved sites. Needs a change to the extension
+
+## Folder
+| Path | What |
+|---|---|
+| `deploy/` | Copy this to the laptop |
+| `extension/` | Source. Warning text is at the top of `guard.js` |
+| `build.sh` | Repack after a change. Raise `version` in `manifest.json` first, then rerun `install.ps1` |
+| `private/` | Signing key. Keep secret, back it up. Lost key = new extension ID |
