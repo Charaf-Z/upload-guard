@@ -57,6 +57,17 @@ Pick one:
   Restart Chrome, check `chrome://policy` again.
 - **Chrome Web Store, unlisted**: ~$5 once, no admin account.
 
+## Demo now (no Google account, not locked)
+For showing the manager only: the user **can** remove it this way.
+
+1. [ ] Copy the `extension` folder to the laptop, e.g. `C:\Temp\extension`. Keep it there: Chrome runs it from that folder
+2. [ ] `install.ps1` already run? Good, logging works. If not, run it (Phase 1, step 2)
+3. [ ] Open `chrome://extensions`, turn on **Developer mode** (top right)
+4. [ ] **Load unpacked** > choose `C:\Temp\extension`
+5. [ ] Reload any tab that was already open, then attach a file
+
+Before the real rollout: click **Remove** on it and turn Developer mode off.
+
 ## Phase 2: Lock Chrome
 1. [ ] Set the policies:
    ```powershell
