@@ -46,10 +46,12 @@ Goal: user can send files, but gets a warning, must give a reason, and it is log
 Undo any time: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` (keeps logs).
 
 ### If Chrome refuses
+**Tested on the laptop (Win 11 Pro, no domain): refused**, "not detected as enterprise managed". ~~Maybe no Google admin account needed~~ → enrollment or a store listing is required.
+
 Pick one:
 - **Chrome Enterprise Core**: create the Google admin account, generate an enrollment token, then:
   ```powershell
-  New-Item 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force -EA 0 | Out-Null
+  # No New-Item -Force here: on an existing key it wipes the policies already set
   Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' CloudManagementEnrollmentToken 'YOUR-TOKEN'
   ```
   Restart Chrome, check `chrome://policy` again.
