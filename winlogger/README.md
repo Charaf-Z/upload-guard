@@ -50,7 +50,7 @@ powershell -ExecutionPolicy Bypass -File .\show-log.ps1 -Days 1 -Table    # in t
 
 | Kind | Meaning | Alert |
 |---|---|---|
-| `file` | App read a file picked inside it (attach, upload). **Where** = sites it talks to (browser: sites just before; the upload site is likely one of them) | Yes, if the app is online |
+| `file` | App read a file picked inside it (attach, upload). **Where** = sites it talks to (browser: sites used in the 30 min before, background noise hidden; the upload site is likely one of them, usually near the top) | Yes, if the app is online |
 | `opened` | User opened the file (double-click) | No |
 | `net` | App contacted a new site within 10 min of picking a file. **What** = those files | Yes |
 | `archive` | Zip/7z/rar created | Yes |

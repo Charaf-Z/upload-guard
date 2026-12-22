@@ -73,7 +73,8 @@ Unblock-File (Join-Path $dest 'collector.ps1')
     watch      = $folders
     # firefox.exe = also Tor Browser; opera.exe = also Opera GX; browser.exe = Yandex
     browsers   = 'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'browser.exe',
-                 'chromium.exe', 'librewolf.exe', 'waterfox.exe', 'thorium.exe', 'arc.exe'
+                 'chromium.exe', 'librewolf.exe', 'waterfox.exe', 'thorium.exe', 'arc.exe',
+                 'msedgewebview2.exe'   # Edge engine inside apps: new WhatsApp, Widgets
     # Windows parts that read files all day for previews, search, thumbnails
     ignoreApps = 'explorer.exe', 'SearchProtocolHost.exe', 'SearchFilterHost.exe', 'SearchIndexer.exe', 'SearchHost.exe',
                  'dllhost.exe', 'RuntimeBroker.exe', 'StartMenuExperienceHost.exe', 'ShellExperienceHost.exe',

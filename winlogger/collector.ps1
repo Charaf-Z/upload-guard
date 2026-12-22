@@ -10,7 +10,7 @@
 # Log lines (activity-YYYY-MM-DD.jsonl), alert=true when worth a look:
 #   opened   user opened a file (double-click etc.): its path was in a command line just before. no alert
 #   file     app read a user file it was NOT started with (picked inside the app). alert if that app talks to the internet.
-#            Browsers: hosts = names looked up in the 2 min before, the site is likely one of them
+#            Browsers: hosts = sites used in the 30 min before, minus background noise; the site is likely one of them
 #   net      app contacted a new host within 10 min of picking a user file (always an alert)
 # Program starts and other connections are tracked in memory only, to keep the log short.
 #   archive  user created a zip/7z/rar
@@ -110,10 +110,17 @@ function Get-Recent($table, $since) {
 # Home/office network, multicast: browsers scan these on their own (cast, printers). Not websites.
 function Test-Private([string]$ip) { $ip -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|22[4-9]\.|23\d\.|255\.|f[cd]|ff)' }
 
-# Hosts for the Where column: names first, then IPs, newest first, at most 10.
-function Get-Hosts($table, $since) {
+# Browser background traffic (news feed, telemetry, CDNs, ads): never where a user uploads.
+# Not here on purpose: live.com (Outlook), googleapis.com (Drive uploads), sharepoint.com (OneDrive).
+$noise = '(^|\.)(msn\.com|bing\.com|microsoft\.com|msedge\.net|azureedge\.net|trafficmanager\.net|footprintdns\.com|' +
+         'cloudapp\.azure\.com|windows\.com|windowsupdate\.com|gstatic\.com|gvt1\.com|gvt2\.com|google-analytics\.com|' +
+         'googletagmanager\.com|doubleclick\.net|googlesyndication\.com|mozilla\.(com|net|org)|brave\.com|' +
+         'local|in-addr\.arpa)$'
+
+# Hosts for the Where column: names first, then IPs, newest first, at most 10. Browsers: no background noise.
+function Get-Hosts($table, $since, [bool]$quiet) {
     $recent = @($table.GetEnumerator() | Where-Object { $null -eq $since -or $_.Value -ge $since } |
-        Sort-Object Value -Descending | ForEach-Object { $_.Key })
+        Sort-Object Value -Descending | ForEach-Object { $_.Key } | Where-Object { -not $quiet -or $_ -notmatch $noise })
     $isIp = '^[\d.]+$|:'
     @(@($recent | Where-Object { $_ -notmatch $isIp }) + @($recent | Where-Object { $_ -match $isIp }) | Select-Object -First 10)
 }
@@ -182,9 +189,10 @@ function On-FileRead($d, $at) {
     $p.logged[$low] = @{ at = $at; kind = 'file' }
     $p.files[$low] = $at   # only picked files count as "recentFiles" for net alerts
     $isBrowser = $browsers -contains $app.ToLower()
-    # Browsers talk to everything: keep only names looked up just before the file was picked.
-    $since = if ($isBrowser) { $at.AddMinutes(-2) } else { $null }
-    $hosts = Get-Hosts $p.hosts $since
+    # Browsers talk to everything: keep sites used in the last 30 min (an upload reuses the open
+    # connection, so the site was often looked up when the page was opened), minus background noise.
+    $since = if ($isBrowser) { $at.AddMinutes(-30) } else { $null }
+    $hosts = Get-Hosts $p.hosts $since $isBrowser
     Write-Line ([ordered]@{ time = Fmt $at; kind = 'file'; alert = ($isBrowser -or $hosts.Count -gt 0); app = $app; pid = $p.pid; file = $path; hosts = $hosts })
 }
 
