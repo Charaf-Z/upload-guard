@@ -119,8 +119,13 @@ function Add-Host($p, [string]$name, $at) {
 
 # Double-click starts the app with the file path in its command line. It may hand off to a
 # process already running (Chrome does), so match any recent command line, not only this process.
+# List.RemoveAll with a script block fails in Windows PowerShell 5.1 ("argument types do not match").
+function Remove-Old($list, [datetime]$before) {
+    for ($i = $list.Count - 1; $i -ge 0; $i--) { if ($list[$i].at -lt $before) { $list.RemoveAt($i) } }
+}
+
 function Test-Opened([string]$low, $at) {
-    $cmds.RemoveAll({ param($c) $c.at -lt (Get-Date).AddMinutes(-5) }) | Out-Null
+    Remove-Old $cmds (Get-Date).AddMinutes(-5)
     $slash = $low.Replace('\', '/')
     foreach ($c in $cmds) {
         if ($c.at -ge $at.AddSeconds(-60) -and $c.at -le $at.AddSeconds(5) -and
@@ -233,7 +238,7 @@ while ($true) {
             catch { Write-Err "event $($e.LogName) $($e.RecordId): $_" }
         }
         $state | ConvertTo-Json | Set-Content $statePath -Encoding UTF8
-        $reads.RemoveAll({ param($r) $r.at -lt (Get-Date).AddMinutes(-5) }) | Out-Null
+        Remove-Old $reads (Get-Date).AddMinutes(-5)
 
         # Audit the copies, like the watched folders. Retry while the copy is still being written.
         foreach ($t in @($taint)) {
