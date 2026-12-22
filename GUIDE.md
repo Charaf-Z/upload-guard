@@ -1,6 +1,8 @@
 # Stop data leaks: Windows 11 Pro laptop (Lenovo 83GW)
 
-Goal: user can send files, but gets a warning, must give a reason, and it is logged. No subscription.
+Goal: ~~user can send files, but gets a warning, must give a reason, and it is logged~~ → user is **not blocked or warned**; USB + Bluetooth off, every file an app may send is logged for the admin (client comfort, scope change 2026-12-22). No subscription.
+
+**Current scope: Phase 4 (USB, Bluetooth: done), Phase 5, Phase 6, Phase 7 (logger).** ~~Phases 1-3~~ → dropped: no extension, no Chrome lock, no AppLocker.
 
 **Do the phases in order. Stop at Phase 1 if the test fails.** Run commands in PowerShell **as admin**.
 
@@ -10,7 +12,7 @@ Goal: user can send files, but gets a warning, must give a reason, and it is log
 - [ ] Have 2 accounts: **admin** (you, password secret) and **standard** (the user)
 - [ ] Sign in once as the user, so the account exists fully
 
-## Phase 1: Test the extension
+## ~~Phase 1: Test the extension~~ (dropped)
 1. [ ] Copy only the `deploy` folder to the laptop, e.g. `C:\Temp\deploy`. **Never copy `private`**: it holds the signing key.
 2. [ ] Install:
    ```powershell
@@ -57,7 +59,7 @@ Pick one:
   Restart Chrome, check `chrome://policy` again.
 - **Chrome Web Store, unlisted**: ~$5 once, no admin account.
 
-## Demo now (no Google account, not locked)
+## ~~Demo now (no Google account, not locked)~~ (dropped)
 For showing the manager only: the user **can** remove it this way.
 
 1. [ ] Copy the `extension` folder to the laptop, e.g. `C:\Temp\extension`. Keep it there: Chrome runs it from that folder
@@ -68,7 +70,7 @@ For showing the manager only: the user **can** remove it this way.
 
 Before the real rollout: click **Remove** on it and turn Developer mode off.
 
-## Phase 2: Lock Chrome
+## ~~Phase 2: Lock Chrome~~ (dropped)
 1. [ ] Set the policies:
    ```powershell
    $c = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
@@ -88,7 +90,7 @@ Before the real rollout: click **Remove** on it and turn Developer mode off.
    ```
 2. [ ] Restart Chrome, check `chrome://policy`: no errors
 
-## Phase 3: Block other browsers and apps (AppLocker)
+## ~~Phase 3: Block other browsers and apps (AppLocker)~~ (dropped)
 **Careful: wrong rules can lock people out.** Apply every Deny to the **standard user only**, never "Everyone".
 
 1. [ ] Open `secpol.msc` > Application Control Policies > AppLocker
@@ -131,7 +133,7 @@ Disabled drivers are not enough; use policy too.
 4. [ ] Test: USB key, phone by cable, SD card. None should open
 
 ## Phase 5: Protect the laptop itself
-1. [ ] User account is **Standard**: Settings > Accounts > Other users
+1. [ ] User account is **Standard**: ~~Settings > Accounts > Other users~~ → `winlogger\make-standard.ps1 -User client` (run as admin, from the admin account)
 2. [ ] BitLocker on for C:. Save the recovery key **off** the laptop, **before** changing the BIOS
 3. [ ] BIOS (F1 at boot, or Fn+F1): set supervisor password, turn off USB boot, keep Secure Boot on. **Losing this password can mean replacing the motherboard**
 4. [ ] Windows Update and Defender on
@@ -140,6 +142,41 @@ Disabled drivers are not enough; use policy too.
 1. [ ] Tell the user in writing that uploads are logged, have them sign. Check local privacy law
 2. [ ] Decide who reads the log, and how often (weekly?)
 
+## Phase 7: Log all apps (winlogger)
+Logs, for the standard user: apps started, which of their files each app reads, hosts each app contacts, zips created. Blocks nothing. Admin only.
+
+1. [ ] Download Sysmon from Microsoft (learn.microsoft.com/sysinternals/downloads/sysmon), put `Sysmon64.exe` in `winlogger`
+2. [ ] Copy `winlogger` to the laptop, e.g. `C:\Temp\winlogger`
+3. [ ] Install (use the user's account name; add `-Watch` for any other data folder):
+   ```powershell
+   cd C:\Temp\winlogger
+   powershell -ExecutionPolicy Bypass -File .\install.ps1 -User client -Watch 'D:\TestData'
+   ```
+4. [ ] As the user: open a file from Documents in Notepad, attach a file in Gmail (Chrome and Edge), send one in WhatsApp/Telegram desktop, zip a folder
+5. [ ] As admin, wait 30 s, then:
+   ```powershell
+   .\show-log.ps1 -Days 1          # window, sortable
+   .\show-log.ps1 -Alerts -Table   # only what matters, in the console
+   ```
+   Errors: `C:\ProgramData\UploadGuard\logs\errors.txt`
+
+How to read it: `Alert` = an app that uses the internet read a user file, or a zip was made. It means **"may have sent"**, not "sent". For browsers, `Where` lists sites looked up in the 2 min before: the upload site is likely one of them.
+
+6. [ ] Keep browser site names visible (a setting, blocks nothing). Chrome and Edge both:
+   ```powershell
+   foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
+     if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
+     Set-ItemProperty $k DnsOverHttpsMode 'off'
+   }
+   ```
+
+**Test as admin first, then switch to the client:**
+- Test: `.\install.ps1 -User <your admin name>` (warning about admin is expected)
+- Client: just rerun `.\install.ps1 -User client`. It stops watching the admin folders and watches `C:\Users\client\Desktop`, `Documents`, `Downloads`... by itself. Sign in once as client before
+- Then `.\make-standard.ps1 -User client`
+
+Undo: `.\uninstall.ps1` (add `-RemoveSysmon` to remove Sysmon too). Logs kept.
+
 ## Limits: tell the boss
 - **It warns, it does not stop.** The user can type any reason and send
 - It does not know if a file is sensitive
@@ -147,6 +184,12 @@ Disabled drivers are not enough; use policy too.
 - Some sites may upload in a way the extension misses. Test each one
 - If the local service is down, the warning still shows but **nothing is logged**
 - Want real blocking? Allow uploads only on approved sites. Needs a change to the extension
+- winlogger: no file **content**, no **byte count**. It shows "app X read file Y and talks to host Z", not proof it was sent
+- winlogger: only watched folders (Desktop, Documents, Downloads, Pictures, Videos, Music, plus `-Watch`). Files elsewhere are missed
+- winlogger: browser secure DNS can hide host names. Phase 7 step 6 turns it off
+- winlogger: browser upload site is a best guess (sites looked up just before), not certain
+- Nothing is blocked: the user **can** send. The log tells you after
+- ~~Limits above about the warning/extension~~ → no longer apply (extension dropped)
 
 ## Folder
 | Path | What |
@@ -154,4 +197,5 @@ Disabled drivers are not enough; use policy too.
 | `deploy/` | Copy this to the laptop |
 | `extension/` | Source. Warning text is at the top of `guard.js` |
 | `build.sh` | Repack after a change. Raise `version` in `manifest.json` first, then rerun `install.ps1` |
+| `winlogger/` | App logger (Phase 7). Copy to the laptop with `Sysmon64.exe` |
 | `private/` | Signing key. Keep secret, back it up. Lost key = new extension ID |

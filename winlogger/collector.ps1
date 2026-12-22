@@ -1,0 +1,186 @@
+# App logger: turns Windows events into one readable activity log.
+# Runs as SYSTEM from the "UploadGuardApps" scheduled task.
+#
+# Sources:
+#   Security 4663       an app read a file in a watched folder (folder audit set by install.ps1)
+#   Sysmon 1/5          app started / ended
+#   Sysmon 3/22         app connected to a host / looked up a name
+#   Sysmon 11           archive created
+#
+# Log lines (activity-YYYY-MM-DD.jsonl), alert=true when worth a look:
+#   app      user started a program
+#   file     app read a user file. alert if that app talks to the internet.
+#            Browsers: hosts = names looked up in the 2 min before, the site is likely one of them
+#   net      app contacted a new host. alert if it read user files in the last 10 min
+#   archive  user created a zip/7z/rar
+#   service  logger started, or an event log was cleared
+$ErrorActionPreference = 'Stop'
+$cfg       = Get-Content (Join-Path $PSScriptRoot 'config.json') -Raw | ConvertFrom-Json
+$logDir    = $cfg.logDir
+$user      = $cfg.user.ToLower()
+$watch     = @($cfg.watch | ForEach-Object { $_.TrimEnd('\').ToLower() + '\' })
+$ignore    = @($cfg.ignoreApps | ForEach-Object { $_.ToLower() })
+$browsers  = @($cfg.browsers | ForEach-Object { $_.ToLower() })
+$statePath = Join-Path $logDir 'state.json'
+$sysmon    = 'Microsoft-Windows-Sysmon/Operational'
+$windowMin = 10
+$keepDays  = 90
+
+$procs  = @{}   # "pid|image" -> what that process did
+$ipName = @{}   # ip -> host name, from DNS answers
+
+function Fmt($t) { $t.ToString('yyyy-MM-ddTHH:mm:sszzz') }
+
+function Write-Line($entry) {
+    $file = Join-Path $logDir ('activity-{0:yyyy-MM-dd}.jsonl' -f (Get-Date))
+    [IO.File]::AppendAllText($file, ($entry | ConvertTo-Json -Compress -Depth 4) + [Environment]::NewLine)
+}
+
+function Write-Err($msg) {
+    try { [IO.File]::AppendAllText((Join-Path $logDir 'errors.txt'), "$(Get-Date -Format s) $msg" + [Environment]::NewLine) } catch {}
+}
+
+# --- Bookmarks: last event read per log, so nothing is read twice.
+$state = @{}
+foreach ($log in 'Security', $sysmon) { $state[$log] = -1 }
+if (Test-Path $statePath) {
+    $saved = Get-Content $statePath -Raw | ConvertFrom-Json
+    foreach ($log in @($state.Keys)) { if ($null -ne $saved.$log) { $state[$log] = [long]$saved.$log } }
+}
+
+function Get-Latest([string]$log) {
+    try { (Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop).RecordId }
+    catch { 0 }   # log empty or missing
+}
+
+function Read-New([string]$log, [int[]]$ids) {
+    $latest = Get-Latest $log
+    if ($state[$log] -lt 0) { $state[$log] = $latest; return }   # first run: start from now
+    if ($latest -lt $state[$log]) {
+        # Record numbers went back: the log was cleared.
+        Write-Line ([ordered]@{ time = Fmt (Get-Date); kind = 'service'; alert = $true; app = ''; what = "event log cleared: $log" })
+        $state[$log] = 0
+    }
+    $match = ($ids | ForEach-Object { "EventID=$_" }) -join ' or '
+    $xpath = "*[System[($match) and EventRecordID>$($state[$log])]]"
+    try { $found = @(Get-WinEvent -LogName $log -FilterXPath $xpath -MaxEvents 3000 -Oldest -ErrorAction Stop) }
+    catch {
+        if ($_.FullyQualifiedErrorId -match '^NoMatching(Events|Logs)Found') { return }
+        throw
+    }
+    if ($found.Count) { $state[$log] = $found[-1].RecordId }
+    $found
+}
+
+function Get-Data($e) {
+    $h = @{}
+    foreach ($d in ([xml]$e.ToXml()).Event.EventData.Data) { $h[$d.Name] = [string]$d.'#text' }
+    $h
+}
+
+function Test-User([string]$account) { ($account -split '\\')[-1].ToLower() -eq $user }
+
+function Get-Proc([int]$id, [string]$image) {
+    $key = "$id|$($image.ToLower())"
+    if (-not $procs.ContainsKey($key)) {
+        $procs[$key] = @{ app = Split-Path $image -Leaf; pid = $id; files = @{}; hosts = @{}; seen = Get-Date }
+    }
+    $procs[$key].seen = Get-Date
+    $procs[$key]
+}
+
+# Keys of a name->time table, newest first, optionally only those after $since.
+function Get-Recent($table, $since) {
+    @($table.GetEnumerator() |
+        Where-Object { $null -eq $since -or $_.Value -ge $since } |
+        Sort-Object Value -Descending | Select-Object -First 10 | ForEach-Object { $_.Key })
+}
+
+function Test-Local([string]$ip) { $ip -match '^(127\.|169\.254\.|::1$|fe80:|0\.0\.0\.0$)' }
+
+function Add-Host($p, [string]$name, $at) {
+    $isNew = -not $p.hosts.ContainsKey($name)
+    $p.hosts[$name] = $at
+    $app = $p.app.ToLower()
+    if (-not $isNew -or $browsers -contains $app -or $ignore -contains $app) { return }
+    $files = Get-Recent $p.files $at.AddMinutes(-$windowMin)
+    Write-Line ([ordered]@{ time = Fmt $at; kind = 'net'; alert = ($files.Count -gt 0); app = $p.app; pid = $p.pid; host = $name; recentFiles = $files })
+}
+
+function On-FileRead($d, $at) {
+    if (-not (Test-User $d.SubjectUserName)) { return }
+    $path = $d.ObjectName
+    $low  = $path.ToLower()
+    if (-not ($watch | Where-Object { $low.StartsWith($_) })) { return }
+    if ($low -match '\\(desktop\.ini|thumbs\.db)$' -or $low.EndsWith('.lnk')) { return }
+    if (Test-Path -LiteralPath $path -PathType Container) { return }
+    $app = Split-Path $d.ProcessName -Leaf
+    if ($ignore -contains $app.ToLower()) { return }
+    $p = Get-Proc ([Convert]::ToInt32($d.ProcessId, 16)) $d.ProcessName
+    $isNew = -not $p.files.ContainsKey($low)
+    $p.files[$low] = $at
+    if (-not $isNew) { return }
+    $isBrowser = $browsers -contains $app.ToLower()
+    # Browsers talk to everything: keep only names looked up just before the file was picked.
+    $since = if ($isBrowser) { $at.AddMinutes(-2) } else { $null }
+    $hosts = Get-Recent $p.hosts $since
+    Write-Line ([ordered]@{ time = Fmt $at; kind = 'file'; alert = ($isBrowser -or $hosts.Count -gt 0); app = $app; pid = $p.pid; file = $path; hosts = $hosts })
+}
+
+function On-Sysmon($e, $d, $at) {
+    if ($e.Id -eq 22) {
+        # Map answers to the name, for later connections. "QueryResults" mixes IPs and type records.
+        foreach ($r in ($d.QueryResults -split ';')) {
+            $ip = $r.Trim() -replace '^::ffff:', ''
+            if ($ip -match '^[\d.]+$|^[0-9a-f:]+$') { $ipName[$ip] = $d.QueryName }
+        }
+        if ($ipName.Count -gt 50000) { $ipName.Clear() }
+    }
+    if (-not (Test-User $d.User)) { return }
+    switch ($e.Id) {
+        1 {
+            $p = Get-Proc ([int]$d.ProcessId) $d.Image
+            if ($ignore -contains $p.app.ToLower()) { return }
+            Write-Line ([ordered]@{ time = Fmt $at; kind = 'app'; alert = $false; app = $p.app; pid = $p.pid; what = $d.CommandLine; parent = (Split-Path $d.ParentImage -Leaf) })
+        }
+        5 { $procs.Remove("$($d.ProcessId)|$($d.Image.ToLower())") }
+        3 {
+            if (Test-Local $d.DestinationIp) { return }
+            $name = $ipName[$d.DestinationIp]
+            if (-not $name) { $name = $d.DestinationIp }
+            Add-Host (Get-Proc ([int]$d.ProcessId) $d.Image) $name $at
+        }
+        22 { if ($d.QueryName) { Add-Host (Get-Proc ([int]$d.ProcessId) $d.Image) $d.QueryName $at } }
+        11 {
+            Write-Line ([ordered]@{ time = Fmt $at; kind = 'archive'; alert = $true; app = (Split-Path $d.Image -Leaf); pid = [int]$d.ProcessId; file = $d.TargetFilename })
+        }
+    }
+}
+
+Write-Line ([ordered]@{ time = Fmt (Get-Date); kind = 'service'; alert = $false; app = ''; what = 'logger started' })
+$lastCleanup = [datetime]::MinValue
+
+while ($true) {
+    try {
+        $events = @(Read-New 'Security' 4663) + @(Read-New $sysmon 1, 3, 5, 11, 22)
+        foreach ($e in ($events | Sort-Object TimeCreated, RecordId)) {
+            try {
+                $d = Get-Data $e
+                if ($e.LogName -eq 'Security') { On-FileRead $d $e.TimeCreated }
+                else { On-Sysmon $e $d $e.TimeCreated }
+            }
+            catch { Write-Err "event $($e.LogName) $($e.RecordId): $_" }
+        }
+        $state | ConvertTo-Json | Set-Content $statePath -Encoding UTF8
+
+        if ((Get-Date) - $lastCleanup -gt [timespan]::FromHours(1)) {
+            $lastCleanup = Get-Date
+            $old = (Get-Date).AddDays(-1)
+            foreach ($k in @($procs.Keys)) { if ($procs[$k].seen -lt $old) { $procs.Remove($k) } }
+            Get-ChildItem $logDir -Filter 'activity-*.jsonl' |
+                Where-Object LastWriteTime -lt (Get-Date).AddDays(-$keepDays) | Remove-Item
+        }
+    }
+    catch { Write-Err "line $($_.InvocationInfo.ScriptLineNumber): $_" }
+    Start-Sleep -Seconds 15
+}

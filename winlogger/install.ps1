@@ -1,0 +1,104 @@
+#Requires -RunAsAdministrator
+# Installs the app logger: logs which apps the user runs, which of their files
+# each app reads, and where each app connects. Undo with uninstall.ps1.
+#
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -User client
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -User client -Watch 'D:\TestData'
+param(
+    [Parameter(Mandatory)][string]$User,   # the standard account the client uses
+    [string[]]$Watch = @()                 # extra folders holding the data
+)
+$ErrorActionPreference = 'Stop'
+$dest   = Join-Path $env:ProgramFiles 'UploadGuard\winlogger'
+$logDir = Join-Path $env:ProgramData 'UploadGuard\logs'
+$sysmon = Join-Path $PSScriptRoot 'Sysmon64.exe'
+
+# 0. Checks
+if (-not (Test-Path $sysmon)) {
+    throw 'Sysmon64.exe missing. Download Sysmon from https://learn.microsoft.com/sysinternals/downloads/sysmon, unzip, put Sysmon64.exe next to this script.'
+}
+$sid = (New-Object Security.Principal.NTAccount($User)).Translate([Security.Principal.SecurityIdentifier]).Value
+$userDir = (Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid).LocalPath
+if (-not $userDir) { throw "No profile for $User. Sign in once as $User, then rerun." }
+# Get-LocalGroupMember can fail on orphaned members; skip the check then
+$admins = try { @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop) } catch { @() }
+if ($admins | Where-Object { $_.SID.Value -eq $sid }) {
+    Write-Warning "$User is an administrator: fine for a test, but run make-standard.ps1 before giving the laptop."
+}
+
+$folders = @('Desktop', 'Documents', 'Downloads', 'Pictures', 'Videos', 'Music') | ForEach-Object { Join-Path $userDir $_ }
+$folders = @($folders + $Watch | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+Write-Host 'Watching:'
+$folders | ForEach-Object { Write-Host "  $_" }
+
+# Reinstall (e.g. admin test -> client): remove the audit from the old folders first
+$oldCfg = Join-Path $dest 'config.json'
+if (Test-Path $oldCfg) {
+    $old = Get-Content $oldCfg -Raw | ConvertFrom-Json
+    $oldSid = New-Object Security.Principal.SecurityIdentifier($old.sid)
+    foreach ($f in $old.watch) {
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        $item = Get-Item -LiteralPath $f
+        $acl = $item.GetAccessControl('Audit')
+        $acl.PurgeAuditRules($oldSid)
+        $item.SetAccessControl($acl)
+    }
+    Write-Host "Stopped watching the old user ($($old.user))."
+}
+
+# 1. Protected log folder (SYSTEM + Administrators only)
+& (Join-Path $PSScriptRoot 'setup-log.ps1') -Dir $logDir | Out-Null
+
+# 2. Collector + config. Program Files: standard users can't change them.
+if (Get-ScheduledTask -TaskName UploadGuardApps -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName UploadGuardApps }
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'collector.ps1') $dest -Force
+Unblock-File (Join-Path $dest 'collector.ps1')
+[ordered]@{
+    user       = $User
+    sid        = $sid
+    logDir     = $logDir
+    watch      = $folders
+    browsers   = 'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe'
+    # Windows parts that read files all day for previews, search, thumbnails
+    ignoreApps = 'explorer.exe', 'SearchProtocolHost.exe', 'SearchFilterHost.exe', 'SearchIndexer.exe', 'SearchHost.exe',
+                 'dllhost.exe', 'RuntimeBroker.exe', 'StartMenuExperienceHost.exe', 'ShellExperienceHost.exe',
+                 'TextInputHost.exe', 'svchost.exe', 'backgroundTaskHost.exe', 'smartscreen.exe', 'conhost.exe',
+                 'ctfmon.exe', 'sihost.exe', 'taskhostw.exe', 'MsMpEng.exe', 'consent.exe', 'prevhost.exe'
+} | ConvertTo-Json | Set-Content (Join-Path $dest 'config.json') -Encoding UTF8
+
+# 3. Sysmon (Microsoft): app starts, connections, DNS names, archives
+if (Get-Service Sysmon64 -ErrorAction SilentlyContinue) { & $sysmon -c (Join-Path $PSScriptRoot 'sysmon.xml') }
+else { & $sysmon -accepteula -i (Join-Path $PSScriptRoot 'sysmon.xml') }
+if ($LASTEXITCODE -ne 0) { throw "Sysmon failed (exit $LASTEXITCODE)." }
+
+# 4. Bigger logs, so a busy day doesn't overwrite events before they're read
+wevtutil sl Security /ms:1073741824
+wevtutil sl Microsoft-Windows-Sysmon/Operational /ms:536870912
+
+# 5. Audit file reads. GUID = "File System" (the name changes with the Windows language)
+auditpol /set /subcategory:'{0CCE921D-69AE-11D9-BED3-505054503030}' /success:enable | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'auditpol failed.' }
+$rule = New-Object Security.AccessControl.FileSystemAuditRule(
+    (New-Object Security.Principal.SecurityIdentifier($sid)), 'ReadData', 'ContainerInherit,ObjectInherit', 'None', 'Success')
+foreach ($f in $folders) {
+    $item = Get-Item -LiteralPath $f
+    $acl = $item.GetAccessControl('Audit')
+    $acl.AddAuditRule($rule)
+    $item.SetAccessControl($acl)   # writes only the audit part; permissions untouched
+}
+
+# 6. Collector task, started at boot as SYSTEM
+$ps   = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$task = @{
+    TaskName  = 'UploadGuardApps'
+    Action    = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $dest 'collector.ps1'))
+    Trigger   = New-ScheduledTaskTrigger -AtStartup
+    Principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1)
+}
+Register-ScheduledTask @task -Force | Out-Null
+Start-ScheduledTask -TaskName UploadGuardApps
+
+Write-Host 'Installed. Read the log as admin with: .\show-log.ps1' -ForegroundColor Green
+Write-Host "Log folder: $logDir"

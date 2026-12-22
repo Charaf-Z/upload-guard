@@ -1,0 +1,37 @@
+<!-- Sysmon config for the app logger. Logs only what collector.ps1 reads. -->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <DnsLookup>False</DnsLookup>
+  <CheckRevocation>False</CheckRevocation>
+  <EventFiltering>
+    <!-- 1: every program started -->
+    <RuleGroup name="" groupRelation="or">
+      <ProcessCreate onmatch="exclude" />
+    </RuleGroup>
+    <!-- 5: program ended (frees memory in the collector) -->
+    <RuleGroup name="" groupRelation="or">
+      <ProcessTerminate onmatch="exclude" />
+    </RuleGroup>
+    <!-- 3: every outbound connection, except this PC to itself -->
+    <RuleGroup name="" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+        <DestinationIp condition="is">127.0.0.1</DestinationIp>
+        <DestinationIp condition="is">::1</DestinationIp>
+      </NetworkConnect>
+    </RuleGroup>
+    <!-- 22: DNS names, so the log shows telegram.org rather than an IP -->
+    <RuleGroup name="" groupRelation="or">
+      <DnsQuery onmatch="exclude" />
+    </RuleGroup>
+    <!-- 11: archives created (zipping data before sending it) -->
+    <RuleGroup name="" groupRelation="or">
+      <FileCreate onmatch="include">
+        <TargetFilename condition="end with">.zip</TargetFilename>
+        <TargetFilename condition="end with">.7z</TargetFilename>
+        <TargetFilename condition="end with">.rar</TargetFilename>
+        <TargetFilename condition="end with">.tar</TargetFilename>
+        <TargetFilename condition="end with">.gz</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

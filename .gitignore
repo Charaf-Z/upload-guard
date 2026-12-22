@@ -1,3 +1,5 @@
 # Extension signing key: never commit
 private/
 *.pem
+# Sysmon: download from Microsoft, don't commit
+winlogger/Sysmon*.exe
