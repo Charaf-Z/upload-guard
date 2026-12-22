@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 -User client -RemoveSource
 ```
 - Copies the kit to `C:\Program Files\UploadGuard\kit` (admins only), installs, deletes the download (`-RemoveSource`)
 - Data in another folder too? Add `-Watch 'D:\Data'`
-- Watched by default: `C:\Users\client\` Desktop, Documents, Downloads, Pictures, Videos, Music
+- Watched by default: `C:\Users\client\` Desktop, Documents, Downloads, Pictures, Videos, Music, plus `C:\Users\Public` and other drives (`D:\`...). Folders a watched file gets copied to are added automatically
 
 Show browser site names in the log (blocks nothing). Then restart Chrome/Edge:
 ```powershell
@@ -70,7 +70,7 @@ Stop-ScheduledTask UploadGuardApps
 Remove-Item C:\ProgramData\UploadGuard\logs\* -Force
 Start-ScheduledTask UploadGuardApps
 ```
-Wait 15 s, test again.
+Wait 5 s, test again.
 
 ## 7. If nothing shows
 ```powershell
@@ -104,6 +104,6 @@ Remove-LocalUser client                                                    # del
 | Path | What |
 |---|---|
 | `C:\Program Files\UploadGuard\kit` | Scripts + Sysmon64.exe (admins only) |
-| `C:\Program Files\UploadGuard\winlogger` | Running logger + config (admins only) |
+| `C:\Program Files\UploadGuard\winlogger` | Running logger + config + `watched-extra.txt` (folders added by copies) (admins only) |
 | `C:\ProgramData\UploadGuard\logs` | `activity-YYYY-MM-DD.jsonl`, `errors.txt`. Kept 90 days (admins only) |
 | Task Scheduler > `UploadGuardApps` | Runs the logger at boot as SYSTEM |

@@ -33,6 +33,9 @@ if ($admins | Where-Object { $_.SID.Value -eq $sid }) {
 }
 
 $folders = @('Desktop', 'Documents', 'Downloads', 'Pictures', 'Videos', 'Music') | ForEach-Object { Join-Path $userDir $_ }
+# Also places any user can save to that stay quiet: Public, and other fixed drives (D:\ ...).
+$folders += $env:PUBLIC
+$folders += @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object DeviceID -ne $env:SystemDrive | ForEach-Object { $_.DeviceID + '\' })
 $folders = @($folders + $Watch | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
 Write-Host 'Watching:'
 $folders | ForEach-Object { Write-Host "  $_" }
@@ -42,7 +45,10 @@ $oldCfg = Join-Path $dest 'config.json'
 if (Test-Path $oldCfg) {
     $old = Get-Content $oldCfg -Raw | ConvertFrom-Json
     $oldSid = New-Object Security.Principal.SecurityIdentifier($old.sid)
-    foreach ($f in $old.watch) {
+    $extra = Join-Path $dest 'watched-extra.txt'
+    $oldAll = @($old.watch) + @(if (Test-Path $extra) { Get-Content $extra | Where-Object { $_ } })
+    if (Test-Path $extra) { Remove-Item $extra }
+    foreach ($f in $oldAll) {
         if (-not (Test-Path -LiteralPath $f)) { continue }
         $item = Get-Item -LiteralPath $f
         $acl = $item.GetAccessControl('Audit')

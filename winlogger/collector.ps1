@@ -25,6 +25,8 @@ $watch     = @($cfg.watch | ForEach-Object { $_.TrimEnd('\').ToLower() + '\' })
 $ignore    = @($cfg.ignoreApps | ForEach-Object { $_.ToLower() })
 $browsers  = @($cfg.browsers | ForEach-Object { $_.ToLower() })
 $statePath = Join-Path $logDir 'state.json'
+$extraPath = Join-Path $PSScriptRoot 'watched-extra.txt'   # folders watched later (copies landed there); uninstall cleans them
+if (Test-Path $extraPath) { $watch += @(Get-Content $extraPath | Where-Object { $_ } | ForEach-Object { $_.ToLower() + '\' }) }
 $sysmon    = 'Microsoft-Windows-Sysmon/Operational'
 $windowMin = 10
 $keepDays  = 90
@@ -219,6 +221,10 @@ function On-Sysmon($e, $d, $at) {
             if (-not $src) { return }
             Write-Line ([ordered]@{ time = Fmt $at; kind = 'copied'; alert = $true; app = $app; pid = [int]$d.ProcessId; file = $path; from = $src.path })
             $taint.Add(@{ path = $path; tries = 0 })
+            # Watch the folder too, so the next copies into it are watched the moment they appear.
+            # Not app-data folders (Temp...): apps read files there all day.
+            $dir = Split-Path $path -Parent
+            if ($low -notmatch '\\appdata\\' -and $dir.Length -gt 3) { $taint.Add(@{ path = $dir; tries = 0; folder = $true }) }
         }
     }
 }
@@ -240,14 +246,19 @@ while ($true) {
         $state | ConvertTo-Json | Set-Content $statePath -Encoding UTF8
         Remove-Old $reads (Get-Date).AddMinutes(-5)
 
-        # Audit the copies, like the watched folders. Retry while the copy is still being written.
+        # Audit the copies (and their folders), like the watched folders. Retry while a copy is still being written.
         foreach ($t in @($taint)) {
             try {
                 $item = Get-Item -LiteralPath $t.path -Force
+                $inherit = if ($t.folder) { 'ContainerInherit,ObjectInherit' } else { 'None' }
                 $acl = $item.GetAccessControl('Audit')
-                $acl.AddAuditRule((New-Object Security.AccessControl.FileSystemAuditRule($sid, 'ReadData', 'None', 'None', 'Success')))
+                $acl.AddAuditRule((New-Object Security.AccessControl.FileSystemAuditRule($sid, 'ReadData', $inherit, 'None', 'Success')))
                 $item.SetAccessControl($acl)
                 $taint.Remove($t) | Out-Null
+                if ($t.folder -and -not (Test-Watched ($t.path.ToLower() + '\'))) {
+                    $watch += $t.path.ToLower() + '\'
+                    Add-Content -Path $extraPath -Value $t.path -Encoding UTF8
+                }
             }
             catch {
                 $t.tries++
@@ -267,5 +278,5 @@ while ($true) {
         }
     }
     catch { Write-Err "line $($_.InvocationInfo.ScriptLineNumber): $_" }
-    Start-Sleep -Seconds 15
+    Start-Sleep -Seconds 3   # short: a copy is only watched once seen
 }

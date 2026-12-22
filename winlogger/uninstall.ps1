@@ -13,7 +13,9 @@ if (Get-ScheduledTask -TaskName UploadGuardApps -ErrorAction SilentlyContinue) {
 if (Test-Path $cfgPath) {
     $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
     $sid = New-Object Security.Principal.SecurityIdentifier($cfg.sid)
-    foreach ($f in $cfg.watch) {
+    $extra = Join-Path $dest 'watched-extra.txt'
+    $all = @($cfg.watch) + @(if (Test-Path $extra) { Get-Content $extra | Where-Object { $_ } })
+    foreach ($f in $all) {
         if (-not (Test-Path -LiteralPath $f)) { continue }
         $item = Get-Item -LiteralPath $f
         $acl = $item.GetAccessControl('Audit')
@@ -28,7 +30,7 @@ if ($RemoveSysmon) {
     if (Test-Path $exe) { & $exe -u } else { Write-Warning 'Sysmon64.exe not here; run "Sysmon64.exe -u" yourself.' }
 }
 
-foreach ($f in 'collector.ps1', 'config.json') {
+foreach ($f in 'collector.ps1', 'config.json', 'watched-extra.txt') {
     $p = Join-Path $dest $f
     if (Test-Path $p) { Remove-Item $p }
 }
