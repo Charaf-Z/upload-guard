@@ -41,6 +41,7 @@ Sign in as `client`:
 - Attach a file in Gmail, Chrome or Edge (expect `file`, alert)
 - Send a file in WhatsApp/Telegram desktop, if installed (expect `file`, alert)
 - Right-click a folder > Compress to ZIP (expect `archive`, alert)
+- Copy a file from Documents to `C:\Users\Public` or another drive (expect `copied`), then attach that copy in Gmail (expect `file`, alert)
 
 ## 5. Read the log
 Sign in as admin, wait 30 s:
@@ -57,6 +58,7 @@ powershell -ExecutionPolicy Bypass -File .\show-log.ps1 -Days 1 -Table    # in t
 | `opened` | User opened the file (double-click) | No |
 | `net` | App contacted a new site within 10 min of picking a file. **What** = those files | Yes |
 | `archive` | Zip/7z/rar created | Yes |
+| `copied` | A watched file was copied outside the watched folders. **Where** = the original. The copy is watched too, so sending it shows as `file` | Yes |
 | `service` | Logger started (e.g. reboot), or an event log was cleared | Cleared = yes |
 
 Alert = **may have sent**, not proof. No file content, no byte count.

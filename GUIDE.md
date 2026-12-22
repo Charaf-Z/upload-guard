@@ -197,6 +197,7 @@ Undo: `.\uninstall.ps1` (add `-RemoveSysmon` to remove Sysmon too). Logs kept.
 - winlogger: only watched folders (Desktop, Documents, Downloads, Pictures, Videos, Music, plus `-Watch`). Files elsewhere are missed
 - winlogger: browser secure DNS can hide host names. Phase 7 step 6 turns it off
 - winlogger: browser upload site is a best guess (sites looked up just before), not certain
+- winlogger: copies out of watched folders are caught by same name or size. ~~Copy to an unwatched folder then upload: missed~~ → caught (2026-12-22). Still missed: "Save as" under a new name with changed content
 - Nothing is blocked: the user **can** send. The log tells you after
 - ~~Limits above about the warning/extension~~ → no longer apply (extension dropped)
 

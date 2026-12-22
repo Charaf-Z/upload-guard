@@ -23,14 +23,18 @@
     <RuleGroup name="" groupRelation="or">
       <DnsQuery onmatch="exclude" />
     </RuleGroup>
-    <!-- 11: archives created (zipping data before sending it) -->
+    <!-- 11: files created, except system and app-cache folders.
+         The collector uses it to spot archives and copies of watched files. -->
     <RuleGroup name="" groupRelation="or">
-      <FileCreate onmatch="include">
-        <TargetFilename condition="end with">.zip</TargetFilename>
-        <TargetFilename condition="end with">.7z</TargetFilename>
-        <TargetFilename condition="end with">.rar</TargetFilename>
-        <TargetFilename condition="end with">.tar</TargetFilename>
-        <TargetFilename condition="end with">.gz</TargetFilename>
+      <FileCreate onmatch="exclude">
+        <TargetFilename condition="begin with">C:\Windows\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Program Files</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\Microsoft\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\Local\Google\Chrome\User Data\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\Local\Microsoft\Edge\User Data\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\Local\Packages\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\Local\Microsoft\Windows\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\Roaming\Microsoft\Windows\Recent\</TargetFilename>
       </FileCreate>
     </RuleGroup>
   </EventFiltering>

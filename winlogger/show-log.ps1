@@ -20,6 +20,7 @@ $rows = @(
                 'net'     { (@($r.recentFiles) -join ', '), $r.host }
                 'archive' { $r.file, '' }
                 'opened'  { $r.file, '' }
+                'copied'  { $r.file, "from $($r.from)" }
                 default   { $r.what, '' }
             }
             [pscustomobject]@{ Time = [datetime]$r.time; Alert = [bool]$r.alert; Kind = $r.kind; App = $r.app; What = $what; Where = $where; Reason = '' }

@@ -14,6 +14,8 @@
 #   net      app contacted a new host within 10 min of picking a user file (always an alert)
 # Program starts and other connections are tracked in memory only, to keep the log short.
 #   archive  user created a zip/7z/rar
+#   copied   user copied a watched file outside the watched folders. The copy gets the same
+#            audit, so an upload from there is still logged as "file"
 #   service  logger started, or an event log was cleared
 $ErrorActionPreference = 'Stop'
 $cfg       = Get-Content (Join-Path $PSScriptRoot 'config.json') -Raw | ConvertFrom-Json
@@ -30,6 +32,11 @@ $keepDays  = 90
 $procs  = @{}   # "pid|image" -> what that process did
 $ipName = @{}   # ip -> host name, from DNS answers
 $cmds   = New-Object System.Collections.Generic.List[object]   # recent user command lines, for "opened"
+$reads  = New-Object System.Collections.Generic.List[object]   # recent reads of audited files, to spot copies
+$taint  = New-Object System.Collections.Generic.List[object]   # copies still waiting for their audit (file busy)
+$sid    = New-Object Security.Principal.SecurityIdentifier($cfg.sid)
+$skipDirs = @([Environment]::GetFolderPath('Windows'), [Environment]::GetFolderPath('ProgramFiles'),
+              [Environment]::GetFolderPath('ProgramFilesX86')) | Where-Object { $_ } | ForEach-Object { $_.ToLower() + '\' }
 
 function Fmt($t) { $t.ToString('yyyy-MM-ddTHH:mm:sszzz') }
 
@@ -124,13 +131,21 @@ function Test-Opened([string]$low, $at) {
     $false
 }
 
+function Test-Watched([string]$low) { [bool]($watch | Where-Object { $low.StartsWith($_) }) }
+
+function Get-Size([string]$path) { try { (New-Object IO.FileInfo($path)).Length } catch { -1 } }
+
+# Only this logger sets read audits (watched folders, copies), so any read event is relevant,
+# wherever the file is now: a file moved out of a watched folder keeps its audit.
 function On-FileRead($d, $at) {
     if (-not (Test-User $d.SubjectUserName)) { return }
     $path = $d.ObjectName
     $low  = $path.ToLower()
-    if (-not ($watch | Where-Object { $low.StartsWith($_) })) { return }
+    if ($skipDirs | Where-Object { $low.StartsWith($_) }) { return }
     if ($low -match '\\(desktop\.ini|thumbs\.db)$' -or $low.EndsWith('.lnk')) { return }
     if (Test-Path -LiteralPath $path -PathType Container) { return }
+    # Remember every read, Explorer's too: a copy starts with one.
+    $reads.Add(@{ at = $at; path = $path; name = (Split-Path $low -Leaf); size = (Get-Size $path) })
     $app = Split-Path $d.ProcessName -Leaf
     if ($ignore -contains $app.ToLower()) { return }
     $p = Get-Proc ([Convert]::ToInt32($d.ProcessId, 16)) $d.ProcessName
@@ -182,7 +197,23 @@ function On-Sysmon($e, $d, $at) {
         }
         22 { if ($d.QueryName) { Add-Host (Get-Proc ([int]$d.ProcessId) $d.Image) $d.QueryName $at } }
         11 {
-            Write-Line ([ordered]@{ time = Fmt $at; kind = 'archive'; alert = $true; app = (Split-Path $d.Image -Leaf); pid = [int]$d.ProcessId; file = $d.TargetFilename })
+            $path = $d.TargetFilename
+            $low  = $path.ToLower()
+            $app  = Split-Path $d.Image -Leaf
+            if ($low -match '\.(zip|7z|rar|tar|gz)$') {
+                Write-Line ([ordered]@{ time = Fmt $at; kind = 'archive'; alert = $true; app = $app; pid = [int]$d.ProcessId; file = $path })
+                if (-not (Test-Watched $low)) { $taint.Add(@{ path = $path; tries = 0 }) }   # so sending the zip is logged
+                return
+            }
+            if (Test-Watched $low) { return }   # its folder already audits it
+            # A copy: same name, or same size (over 1 KB, fewer false matches), as an audited file read in the last 3 min.
+            $name = Split-Path $low -Leaf
+            $size = Get-Size $path
+            $src = $reads | Where-Object { $_.at -ge $at.AddMinutes(-3) -and ($_.name -eq $name -or ($size -gt 1024 -and $_.size -eq $size)) } |
+                Select-Object -Last 1
+            if (-not $src) { return }
+            Write-Line ([ordered]@{ time = Fmt $at; kind = 'copied'; alert = $true; app = $app; pid = [int]$d.ProcessId; file = $path; from = $src.path })
+            $taint.Add(@{ path = $path; tries = 0 })
         }
     }
 }
@@ -202,6 +233,25 @@ while ($true) {
             catch { Write-Err "event $($e.LogName) $($e.RecordId): $_" }
         }
         $state | ConvertTo-Json | Set-Content $statePath -Encoding UTF8
+        $reads.RemoveAll({ param($r) $r.at -lt (Get-Date).AddMinutes(-5) }) | Out-Null
+
+        # Audit the copies, like the watched folders. Retry while the copy is still being written.
+        foreach ($t in @($taint)) {
+            try {
+                $item = Get-Item -LiteralPath $t.path -Force
+                $acl = $item.GetAccessControl('Audit')
+                $acl.AddAuditRule((New-Object Security.AccessControl.FileSystemAuditRule($sid, 'ReadData', 'None', 'None', 'Success')))
+                $item.SetAccessControl($acl)
+                $taint.Remove($t) | Out-Null
+            }
+            catch {
+                $t.tries++
+                if ($t.tries -ge 20 -or -not (Test-Path -LiteralPath $t.path)) {
+                    $taint.Remove($t) | Out-Null
+                    Write-Err "could not audit copy $($t.path): $_"
+                }
+            }
+        }
 
         if ((Get-Date) - $lastCleanup -gt [timespan]::FromHours(1)) {
             $lastCleanup = Get-Date
