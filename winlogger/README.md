@@ -27,7 +27,9 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 -User client -RemoveSource
 - Data in another folder too? Add `-Watch 'D:\Data'`
 - Watched by default: `C:\Users\client\` Desktop, Documents, Downloads, Pictures, Videos, Music, plus `C:\Users\Public` and other drives (`D:\`...). Folders a watched file gets copied to are added automatically
 
-Setup also makes Chrome and Edge use Windows DNS, so the log shows site names, not IPs (blocks nothing). **Restart Chrome/Edge after setup** (close all windows). Check: `chrome://policy` shows `BuiltInDnsClientEnabled` = false, `DnsOverHttpsMode` = off.
+Setup also makes Chrome, Edge, Brave and Firefox use Windows DNS, so the log shows site names, not IPs (blocks nothing). **Restart the browsers after setup** (close all windows). Check: `chrome://policy` / `edge://policy` / `brave://policy` show `BuiltInDnsClientEnabled` = false, `DnsOverHttpsMode` = off; Firefox `about:policies` shows `DNSOverHTTPS`.
+
+Any app or browser that reads a client file is logged. Opera, Vivaldi, Yandex may still show IPs (no policy). Tor Browser always shows IPs: a `file` row by `firefox.exe` with only IPs is likely Tor.
 
 ## 4. Test
 Sign in as `client`:

@@ -71,7 +71,9 @@ Unblock-File (Join-Path $dest 'collector.ps1')
     sid        = $sid
     logDir     = $logDir
     watch      = $folders
-    browsers   = 'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe'
+    # firefox.exe = also Tor Browser; opera.exe = also Opera GX; browser.exe = Yandex
+    browsers   = 'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'browser.exe',
+                 'chromium.exe', 'librewolf.exe', 'waterfox.exe', 'thorium.exe', 'arc.exe'
     # Windows parts that read files all day for previews, search, thumbnails
     ignoreApps = 'explorer.exe', 'SearchProtocolHost.exe', 'SearchFilterHost.exe', 'SearchIndexer.exe', 'SearchHost.exe',
                  'dllhost.exe', 'RuntimeBroker.exe', 'StartMenuExperienceHost.exe', 'ShellExperienceHost.exe',
@@ -101,12 +103,16 @@ foreach ($f in $folders) {
 }
 
 # 6. Browsers: use Windows DNS, so Sysmon sees site names (else the log shows only IPs).
-#    Blocks nothing. Chrome/Edge must be restarted to apply.
-foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
-    if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }   # no -Force on an existing key: it would wipe its policies
+#    Blocks nothing. Browsers must be restarted to apply. No New-Item -Force on an existing key: it wipes its policies.
+foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave') {
+    if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
     Set-ItemProperty $k DnsOverHttpsMode 'off'                 # no secure DNS
     Set-ItemProperty $k BuiltInDnsClientEnabled 0 -Type DWord  # no built-in resolver
 }
+$ff = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS'   # Firefox: no secure DNS, user can't turn it back on
+if (-not (Test-Path $ff)) { New-Item $ff -Force | Out-Null }
+Set-ItemProperty $ff Enabled 0 -Type DWord
+Set-ItemProperty $ff Locked 1 -Type DWord
 
 # 7. Collector task, started at boot as SYSTEM
 $ps   = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
