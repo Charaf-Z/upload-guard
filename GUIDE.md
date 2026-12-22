@@ -164,7 +164,7 @@ Logs, for the standard user: ~~apps started~~, which of their files each app rea
 
 How to read it: `Alert` = an app that uses the internet read a user file, or a zip was made. It means **"may have sent"**, not "sent". Files the user just opened (double-click) show as `opened`, no alert. Opening via an app's File > Open still alerts For browsers, `Where` lists sites looked up in the 2 min before: the upload site is likely one of them.
 
-6. [ ] Keep browser site names visible (a setting, blocks nothing). Chrome and Edge both:
+6. [ ] ~~Keep browser site names visible (a setting, blocks nothing). Chrome and Edge both:~~ → setup.ps1 does this now, plus `BuiltInDnsClientEnabled` = 0 (else only IPs show). Manual version, for reference:
    ```powershell
    foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
      if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
