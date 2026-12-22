@@ -100,7 +100,15 @@ foreach ($f in $folders) {
     $item.SetAccessControl($acl)   # writes only the audit part; permissions untouched
 }
 
-# 6. Collector task, started at boot as SYSTEM
+# 6. Browsers: use Windows DNS, so Sysmon sees site names (else the log shows only IPs).
+#    Blocks nothing. Chrome/Edge must be restarted to apply.
+foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
+    if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }   # no -Force on an existing key: it would wipe its policies
+    Set-ItemProperty $k DnsOverHttpsMode 'off'                 # no secure DNS
+    Set-ItemProperty $k BuiltInDnsClientEnabled 0 -Type DWord  # no built-in resolver
+}
+
+# 7. Collector task, started at boot as SYSTEM
 $ps   = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $task = @{
     TaskName  = 'UploadGuardApps'

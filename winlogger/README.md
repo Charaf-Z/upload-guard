@@ -27,13 +27,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 -User client -RemoveSource
 - Data in another folder too? Add `-Watch 'D:\Data'`
 - Watched by default: `C:\Users\client\` Desktop, Documents, Downloads, Pictures, Videos, Music, plus `C:\Users\Public` and other drives (`D:\`...). Folders a watched file gets copied to are added automatically
 
-Show browser site names in the log (blocks nothing). Then restart Chrome/Edge:
-```powershell
-foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
-  if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
-  Set-ItemProperty $k DnsOverHttpsMode 'off'
-}
-```
+Setup also makes Chrome and Edge use Windows DNS, so the log shows site names, not IPs (blocks nothing). **Restart Chrome/Edge after setup** (close all windows). Check: `chrome://policy` shows `BuiltInDnsClientEnabled` = false, `DnsOverHttpsMode` = off.
 
 ## 4. Test
 Sign in as `client`:

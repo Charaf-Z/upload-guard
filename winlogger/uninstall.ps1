@@ -23,6 +23,9 @@ if (Test-Path $cfgPath) {
         $item.SetAccessControl($acl)
     }
 }
+foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
+    if (Test-Path $k) { Remove-ItemProperty $k DnsOverHttpsMode, BuiltInDnsClientEnabled -ErrorAction SilentlyContinue }
+}
 auditpol /set /subcategory:'{0CCE921D-69AE-11D9-BED3-505054503030}' /success:disable | Out-Null
 
 if ($RemoveSysmon) {
