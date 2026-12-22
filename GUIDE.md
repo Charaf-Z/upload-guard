@@ -143,7 +143,7 @@ Disabled drivers are not enough; use policy too.
 2. [ ] Decide who reads the log, and how often (weekly?)
 
 ## Phase 7: Log all apps (winlogger)
-Logs, for the standard user: apps started, which of their files each app reads, hosts each app contacts, zips created. Blocks nothing. Admin only.
+Logs, for the standard user: ~~apps started~~, which of their files each app reads (opened or picked), hosts an app contacts right after a file is picked, zips created. Blocks nothing. Admin only. (App starts dropped from the log: too noisy, 2026-12-22.)
 
 1. [ ] Download Sysmon from Microsoft (learn.microsoft.com/sysinternals/downloads/sysmon), put `Sysmon64.exe` in `winlogger`
 2. [ ] Copy `winlogger` to the laptop, e.g. `C:\Temp\winlogger`

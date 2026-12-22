@@ -8,11 +8,11 @@
 #   Sysmon 11           archive created
 #
 # Log lines (activity-YYYY-MM-DD.jsonl), alert=true when worth a look:
-#   app      user started a program
 #   opened   user opened a file (double-click etc.): its path was in a command line just before. no alert
 #   file     app read a user file it was NOT started with (picked inside the app). alert if that app talks to the internet.
 #            Browsers: hosts = names looked up in the 2 min before, the site is likely one of them
-#   net      app contacted a new host. alert if it read user files in the last 10 min
+#   net      app contacted a new host within 10 min of picking a user file (always an alert)
+# Program starts and other connections are tracked in memory only, to keep the log short.
 #   archive  user created a zip/7z/rar
 #   service  logger started, or an event log was cleared
 $ErrorActionPreference = 'Stop'
@@ -106,7 +106,8 @@ function Add-Host($p, [string]$name, $at) {
     $app = $p.app.ToLower()
     if (-not $isNew -or $browsers -contains $app -or $ignore -contains $app) { return }
     $files = Get-Recent $p.files $at.AddMinutes(-$windowMin)
-    Write-Line ([ordered]@{ time = Fmt $at; kind = 'net'; alert = ($files.Count -gt 0); app = $p.app; pid = $p.pid; host = $name; recentFiles = $files })
+    if (-not $files.Count) { return }
+    Write-Line ([ordered]@{ time = Fmt $at; kind = 'net'; alert = $true; app = $p.app; pid = $p.pid; host = $name; recentFiles = $files })
 }
 
 # Double-click starts the app with the file path in its command line. It may hand off to a
@@ -116,7 +117,9 @@ function Test-Opened([string]$low, $at) {
     $slash = $low.Replace('\', '/')
     foreach ($c in $cmds) {
         if ($c.at -ge $at.AddSeconds(-60) -and $c.at -le $at.AddSeconds(5) -and
-            ($c.cmd.Contains($low) -or $c.cmd.Contains($slash))) { return $true }
+            ($c.cmd.Contains($low) -or $c.cmd.Contains($slash) -or
+             # relative path, e.g. "-file .\x.ps1" started in the file's folder
+             ($c.cwd -eq (Split-Path $low -Parent) + '\' -and $c.cmd.Contains((Split-Path $low -Leaf))))) { return $true }
     }
     $false
 }
@@ -165,10 +168,10 @@ function On-Sysmon($e, $d, $at) {
     switch ($e.Id) {
         1 {
             # Decoded, so file:///C:/My%20Docs/x.pdf matches C:\My Docs\x.pdf
-            if ($d.CommandLine) { $cmds.Add(@{ at = $at; cmd = [Uri]::UnescapeDataString($d.CommandLine).ToLower() }) }
-            $p = Get-Proc ([int]$d.ProcessId) $d.Image
-            if ($ignore -contains $p.app.ToLower()) { return }
-            Write-Line ([ordered]@{ time = Fmt $at; kind = 'app'; alert = $false; app = $p.app; pid = $p.pid; what = $d.CommandLine; parent = (Split-Path $d.ParentImage -Leaf) })
+            if ($d.CommandLine) {
+                $cmds.Add(@{ at = $at; cmd = [Uri]::UnescapeDataString($d.CommandLine).ToLower(); cwd = $d.CurrentDirectory.TrimEnd('\').ToLower() + '\' })
+            }
+            Get-Proc ([int]$d.ProcessId) $d.Image | Out-Null
         }
         5 { $procs.Remove("$($d.ProcessId)|$($d.Image.ToLower())") }
         3 {
