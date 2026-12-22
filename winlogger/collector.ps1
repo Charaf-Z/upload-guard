@@ -85,7 +85,7 @@ function Test-User([string]$account) { ($account -split '\\')[-1].ToLower() -eq 
 function Get-Proc([int]$id, [string]$image) {
     $key = "$id|$($image.ToLower())"
     if (-not $procs.ContainsKey($key)) {
-        $procs[$key] = @{ app = Split-Path $image -Leaf; pid = $id; files = @{}; hosts = @{}; seen = Get-Date }
+        $procs[$key] = @{ app = Split-Path $image -Leaf; pid = $id; files = @{}; logged = @{}; hosts = @{}; seen = Get-Date }
     }
     $procs[$key].seen = Get-Date
     $procs[$key]
@@ -131,17 +131,24 @@ function On-FileRead($d, $at) {
     $app = Split-Path $d.ProcessName -Leaf
     if ($ignore -contains $app.ToLower()) { return }
     $p = Get-Proc ([Convert]::ToInt32($d.ProcessId, 16)) $d.ProcessName
-    $isNew = -not $p.files.ContainsKey($low)
-    $p.files[$low] = $at
-    if (-not $isNew) { return }
+    # Same file, same app: log again only after a gap. An opened file read again later
+    # (e.g. picked for upload in the same browser) is a new event, so its gap is short.
+    $last = $p.logged[$low]
+    if ($last) {
+        $gap = if ($last.kind -eq 'opened') { 120 } else { 600 }
+        if (($at - $last.at).TotalSeconds -lt $gap) { return }
+    }
+    if (Test-Opened $low $at) {
+        $p.logged[$low] = @{ at = $at; kind = 'opened' }
+        Write-Line ([ordered]@{ time = Fmt $at; kind = 'opened'; alert = $false; app = $app; pid = $p.pid; file = $path })
+        return
+    }
+    $p.logged[$low] = @{ at = $at; kind = 'file' }
+    $p.files[$low] = $at   # only picked files count as "recentFiles" for net alerts
     $isBrowser = $browsers -contains $app.ToLower()
     # Browsers talk to everything: keep only names looked up just before the file was picked.
     $since = if ($isBrowser) { $at.AddMinutes(-2) } else { $null }
     $hosts = Get-Recent $p.hosts $since
-    if (Test-Opened $low $at) {
-        Write-Line ([ordered]@{ time = Fmt $at; kind = 'opened'; alert = $false; app = $app; pid = $p.pid; file = $path })
-        return
-    }
     Write-Line ([ordered]@{ time = Fmt $at; kind = 'file'; alert = ($isBrowser -or $hosts.Count -gt 0); app = $app; pid = $p.pid; file = $path; hosts = $hosts })
 }
 
@@ -157,7 +164,8 @@ function On-Sysmon($e, $d, $at) {
     if (-not (Test-User $d.User)) { return }
     switch ($e.Id) {
         1 {
-            if ($d.CommandLine) { $cmds.Add(@{ at = $at; cmd = $d.CommandLine.ToLower() }) }
+            # Decoded, so file:///C:/My%20Docs/x.pdf matches C:\My Docs\x.pdf
+            if ($d.CommandLine) { $cmds.Add(@{ at = $at; cmd = [Uri]::UnescapeDataString($d.CommandLine).ToLower() }) }
             $p = Get-Proc ([int]$d.ProcessId) $d.Image
             if ($ignore -contains $p.app.ToLower()) { return }
             Write-Line ([ordered]@{ time = Fmt $at; kind = 'app'; alert = $false; app = $p.app; pid = $p.pid; what = $d.CommandLine; parent = (Split-Path $d.ParentImage -Leaf) })
