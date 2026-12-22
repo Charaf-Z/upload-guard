@@ -107,6 +107,17 @@ function Get-Recent($table, $since) {
         Sort-Object Value -Descending | Select-Object -First 10 | ForEach-Object { $_.Key })
 }
 
+# Home/office network, multicast: browsers scan these on their own (cast, printers). Not websites.
+function Test-Private([string]$ip) { $ip -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|22[4-9]\.|23\d\.|255\.|f[cd]|ff)' }
+
+# Hosts for the Where column: names first, then IPs, newest first, at most 10.
+function Get-Hosts($table, $since) {
+    $recent = @($table.GetEnumerator() | Where-Object { $null -eq $since -or $_.Value -ge $since } |
+        Sort-Object Value -Descending | ForEach-Object { $_.Key })
+    $isIp = '^[\d.]+$|:'
+    @(@($recent | Where-Object { $_ -notmatch $isIp }) + @($recent | Where-Object { $_ -match $isIp }) | Select-Object -First 10)
+}
+
 function Test-Local([string]$ip) { $ip -match '^(127\.|169\.254\.|::1$|fe80:|0\.0\.0\.0$)' }
 
 function Add-Host($p, [string]$name, $at) {
@@ -173,7 +184,7 @@ function On-FileRead($d, $at) {
     $isBrowser = $browsers -contains $app.ToLower()
     # Browsers talk to everything: keep only names looked up just before the file was picked.
     $since = if ($isBrowser) { $at.AddMinutes(-2) } else { $null }
-    $hosts = Get-Recent $p.hosts $since
+    $hosts = Get-Hosts $p.hosts $since
     Write-Line ([ordered]@{ time = Fmt $at; kind = 'file'; alert = ($isBrowser -or $hosts.Count -gt 0); app = $app; pid = $p.pid; file = $path; hosts = $hosts })
 }
 
@@ -198,6 +209,8 @@ function On-Sysmon($e, $d, $at) {
         5 { $procs.Remove("$($d.ProcessId)|$($d.Image.ToLower())") }
         3 {
             if (Test-Local $d.DestinationIp) { return }
+            # Browsers: skip the local network, it hides the real sites. Other apps: keep (could send to a PC nearby).
+            if ((Test-Private $d.DestinationIp) -and $browsers -contains (Split-Path $d.Image -Leaf).ToLower()) { return }
             $name = $ipName[$d.DestinationIp]
             if (-not $name) { $name = $d.DestinationIp }
             Add-Host (Get-Proc ([int]$d.ProcessId) $d.Image) $name $at
