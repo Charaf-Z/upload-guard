@@ -19,7 +19,13 @@ if (-not (Test-Path $sysmon)) {
 }
 $sid = (New-Object Security.Principal.NTAccount($User)).Translate([Security.Principal.SecurityIdentifier]).Value
 $userDir = (Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid).LocalPath
-if (-not $userDir) { throw "No profile for $User. Sign in once as $User, then rerun." }
+if (-not $userDir) {   # fallback: same info, read from the registry
+    $reg = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+    if (Test-Path $reg) { $userDir = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty $reg).ProfileImagePath) }
+}
+if (-not $userDir -or -not (Test-Path $userDir)) {
+    throw "$User has never signed in, so C:\Users\$User doesn't exist yet. Sign in as $User once (wait for the desktop), sign out, then rerun."
+}
 # Get-LocalGroupMember can fail on orphaned members; skip the check then
 $admins = try { @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop) } catch { @() }
 if ($admins | Where-Object { $_.SID.Value -eq $sid }) {
