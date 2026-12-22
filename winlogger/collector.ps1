@@ -9,7 +9,8 @@
 #
 # Log lines (activity-YYYY-MM-DD.jsonl), alert=true when worth a look:
 #   app      user started a program
-#   file     app read a user file. alert if that app talks to the internet.
+#   opened   user opened a file (double-click etc.): its path was in a command line just before. no alert
+#   file     app read a user file it was NOT started with (picked inside the app). alert if that app talks to the internet.
 #            Browsers: hosts = names looked up in the 2 min before, the site is likely one of them
 #   net      app contacted a new host. alert if it read user files in the last 10 min
 #   archive  user created a zip/7z/rar
@@ -28,6 +29,7 @@ $keepDays  = 90
 
 $procs  = @{}   # "pid|image" -> what that process did
 $ipName = @{}   # ip -> host name, from DNS answers
+$cmds   = New-Object System.Collections.Generic.List[object]   # recent user command lines, for "opened"
 
 function Fmt($t) { $t.ToString('yyyy-MM-ddTHH:mm:sszzz') }
 
@@ -107,6 +109,18 @@ function Add-Host($p, [string]$name, $at) {
     Write-Line ([ordered]@{ time = Fmt $at; kind = 'net'; alert = ($files.Count -gt 0); app = $p.app; pid = $p.pid; host = $name; recentFiles = $files })
 }
 
+# Double-click starts the app with the file path in its command line. It may hand off to a
+# process already running (Chrome does), so match any recent command line, not only this process.
+function Test-Opened([string]$low, $at) {
+    $cmds.RemoveAll({ param($c) $c.at -lt (Get-Date).AddMinutes(-5) }) | Out-Null
+    $slash = $low.Replace('\', '/')
+    foreach ($c in $cmds) {
+        if ($c.at -ge $at.AddSeconds(-60) -and $c.at -le $at.AddSeconds(5) -and
+            ($c.cmd.Contains($low) -or $c.cmd.Contains($slash))) { return $true }
+    }
+    $false
+}
+
 function On-FileRead($d, $at) {
     if (-not (Test-User $d.SubjectUserName)) { return }
     $path = $d.ObjectName
@@ -124,6 +138,10 @@ function On-FileRead($d, $at) {
     # Browsers talk to everything: keep only names looked up just before the file was picked.
     $since = if ($isBrowser) { $at.AddMinutes(-2) } else { $null }
     $hosts = Get-Recent $p.hosts $since
+    if (Test-Opened $low $at) {
+        Write-Line ([ordered]@{ time = Fmt $at; kind = 'opened'; alert = $false; app = $app; pid = $p.pid; file = $path })
+        return
+    }
     Write-Line ([ordered]@{ time = Fmt $at; kind = 'file'; alert = ($isBrowser -or $hosts.Count -gt 0); app = $app; pid = $p.pid; file = $path; hosts = $hosts })
 }
 
@@ -139,6 +157,7 @@ function On-Sysmon($e, $d, $at) {
     if (-not (Test-User $d.User)) { return }
     switch ($e.Id) {
         1 {
+            if ($d.CommandLine) { $cmds.Add(@{ at = $at; cmd = $d.CommandLine.ToLower() }) }
             $p = Get-Proc ([int]$d.ProcessId) $d.Image
             if ($ignore -contains $p.app.ToLower()) { return }
             Write-Line ([ordered]@{ time = Fmt $at; kind = 'app'; alert = $false; app = $p.app; pid = $p.pid; what = $d.CommandLine; parent = (Split-Path $d.ParentImage -Leaf) })

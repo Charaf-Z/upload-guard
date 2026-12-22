@@ -160,7 +160,7 @@ Logs, for the standard user: apps started, which of their files each app reads, 
    ```
    Errors: `C:\ProgramData\UploadGuard\logs\errors.txt`
 
-How to read it: `Alert` = an app that uses the internet read a user file, or a zip was made. It means **"may have sent"**, not "sent". For browsers, `Where` lists sites looked up in the 2 min before: the upload site is likely one of them.
+How to read it: `Alert` = an app that uses the internet read a user file, or a zip was made. It means **"may have sent"**, not "sent". Files the user just opened (double-click) show as `opened`, no alert. Opening via an app's File > Open still alerts For browsers, `Where` lists sites looked up in the 2 min before: the upload site is likely one of them.
 
 6. [ ] Keep browser site names visible (a setting, blocks nothing). Chrome and Edge both:
    ```powershell
