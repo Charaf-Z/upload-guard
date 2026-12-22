@@ -33,6 +33,8 @@ $keepDays  = 90
 
 $procs  = @{}   # "pid|image" -> what that process did
 $ipName = @{}   # ip -> host name, from DNS answers
+$appHosts = @{} # browser exe -> host -> time. Browsers read files in one process and connect from another
+                # (Chrome/Edge "network service", Firefox socket process), so sites are pooled per browser.
 $cmds   = New-Object System.Collections.Generic.List[object]   # recent user command lines, for "opened"
 $reads  = New-Object System.Collections.Generic.List[object]   # recent reads of audited files, to spot copies
 $taint  = New-Object System.Collections.Generic.List[object]   # copies still waiting for their audit (file busy)
@@ -131,6 +133,11 @@ function Add-Host($p, [string]$name, $at) {
     $isNew = -not $p.hosts.ContainsKey($name)
     $p.hosts[$name] = $at
     $app = $p.app.ToLower()
+    if ($browsers -contains $app) {
+        if (-not $appHosts.ContainsKey($app)) { $appHosts[$app] = @{} }
+        $appHosts[$app][$name] = $at
+        if ($appHosts[$app].Count -gt 5000) { $appHosts[$app].Clear() }
+    }
     if (-not $isNew -or $browsers -contains $app -or $ignore -contains $app) { return }
     $files = Get-Recent $p.files $at.AddMinutes(-$windowMin)
     if (-not $files.Count) { return }
@@ -192,7 +199,8 @@ function On-FileRead($d, $at) {
     # Browsers talk to everything: keep sites used in the last 30 min (an upload reuses the open
     # connection, so the site was often looked up when the page was opened), minus background noise.
     $since = if ($isBrowser) { $at.AddMinutes(-30) } else { $null }
-    $hosts = Get-Hosts $p.hosts $since $isBrowser
+    $table = if ($isBrowser -and $appHosts.ContainsKey($app.ToLower())) { $appHosts[$app.ToLower()] } else { $p.hosts }
+    $hosts = Get-Hosts $table $since $isBrowser
     Write-Line ([ordered]@{ time = Fmt $at; kind = 'file'; alert = ($isBrowser -or $hosts.Count -gt 0); app = $app; pid = $p.pid; file = $path; hosts = $hosts })
 }
 
