@@ -170,6 +170,13 @@ How to read it: `Alert` = an app that uses the internet read a user file, or a z
    }
    ```
 
+**Shortest way (test account + safe install):**
+1. Put `Sysmon64.exe` in `winlogger`, copy `winlogger` to the laptop (e.g. Downloads)
+2. PowerShell as admin, in that folder: `powershell -ExecutionPolicy Bypass -File .\new-test-user.ps1` (makes Standard account `client`, asks a password)
+3. Sign in as `client` once, sign out, back to admin
+4. `powershell -ExecutionPolicy Bypass -File .\setup.ps1 -User client -RemoveSource`: copies the kit to `C:\Program Files\UploadGuard\kit` (admin only), installs, deletes the download
+5. Sign in as `client`, test. Back as admin: `cd 'C:\Program Files\UploadGuard\kit'`, `.\show-log.ps1`
+
 **Test as admin first, then switch to the client:**
 - Test: `.\install.ps1 -User <your admin name>` (warning about admin is expected)
 - Client: just rerun `.\install.ps1 -User client`. It stops watching the admin folders and watches `C:\Users\client\Desktop`, `Documents`, `Downloads`... by itself. Sign in once as client before

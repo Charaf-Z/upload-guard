@@ -51,7 +51,7 @@ if (Test-Path $oldCfg) {
 
 # 2. Collector + config. Program Files: standard users can't change them.
 if (Get-ScheduledTask -TaskName UploadGuardApps -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName UploadGuardApps }
-New-Item -ItemType Directory -Force -Path $dest | Out-Null
+& (Join-Path $PSScriptRoot 'setup-log.ps1') -Dir $dest | Out-Null   # admin-only folder
 Copy-Item (Join-Path $PSScriptRoot 'collector.ps1') $dest -Force
 Unblock-File (Join-Path $dest 'collector.ps1')
 [ordered]@{
